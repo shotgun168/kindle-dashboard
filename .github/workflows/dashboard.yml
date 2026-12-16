@@ -1,0 +1,47 @@
+name: Generate Kindle dashboard
+
+on:
+  schedule:
+    # 每小時第 7 分鐘運行（避開整點繁忙時段）；GitHub 排程可能延遲
+    - cron: "7 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dashboard
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install fonts and dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk
+          pip install -r requirements.txt
+      - name: Generate images
+        run: |
+          mkdir -p docs
+          python server.py --once docs/landscape.png --landscape
+          python server.py --once docs/dashboard.png
+      - name: Publish images to images branch
+        # 每小時圖片只放喺 images branch，而且每次覆寫成單一 commit，
+        # 唔會令 main 累積幾千張舊圖、repo 越來越大。
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          mkdir -p /tmp/dashboard-images
+          cp docs/landscape.png docs/dashboard.png /tmp/dashboard-images/
+          git checkout --orphan images-publish
+          git rm -rf . >/dev/null 2>&1 || true
+          cp /tmp/dashboard-images/landscape.png /tmp/dashboard-images/dashboard.png .
+          git add landscape.png dashboard.png
+          git commit -m "Update Kindle dashboard images"
+          git push --force origin HEAD:images
