@@ -1,0 +1,43 @@
+{
+  "bus_routes": [
+    {
+      "destination": "尖沙咀東",
+      "direction": "outbound",
+      "route": "796P",
+      "stop_seq": 8
+    },
+    {
+      "destination": "西貢",
+      "direction": "outbound",
+      "route": "792M",
+      "stop_seq": 3
+    },
+    {
+      "destination": "機場",
+      "direction": "outbound",
+      "route": "A28X",
+      "stop_seq": 3
+    }
+  ],
+  "bus_stop_name": "調景嶺站",
+  "news_feeds": [
+    {
+      "count": 2,
+      "label": "本地",
+      "url": "https://rthk9.rthk.hk/rthk/news/rss/c_expressnews_clocal.xml"
+    },
+    {
+      "count": 2,
+      "label": "國際",
+      "url": "https://rthk9.rthk.hk/rthk/news/rss/c_expressnews_cinternational.xml"
+    },
+    {
+      "count": 2,
+      "label": "財經",
+      "url": "https://rthk9.rthk.hk/rthk/news/rss/c_expressnews_cfinance.xml"
+    }
+  ],
+  "port": 8787,
+  "rainfall_district": "西貢",
+  "weather_place": "將軍澳"
+}
