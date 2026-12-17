@@ -1,35 +1,60 @@
-# GitHub 版資訊屏（免 Router／免開電腦）
+# Kindle 香港資訊屏 v2（GitHub 版）
 
-用 GitHub Actions 每小時生成圖片，Kindle 直接下載。不需要 AC68U、不需要 Windows 長開。
+版面：左上日期星期、左中天氣（連圖示）、左下 Google 行事曆提醒（完整標題）、
+右上恒生／道瓊斯／納斯達克指數（延遲報價）、右下港台重要新聞。
+GitHub Actions 每小時第 7 分鐘生成圖片，覆寫去 `images` branch。
 
-## 操作
+## 上傳步驟
 
-1. 在 GitHub 建立一個 **public** repository（例如 `kindle-dashboard`）。
-   - Public 的原因：Kindle 要用公開網址下載圖片；private repo 的 raw 檔案需要登入權杖，把權杖放在 Kindle 插件內並不安全。
-   - 注意：你的巴士路線、天氣地區等設定會公開；不要把密碼、權杖或個人資料放進 repo。
-2. 把本 `github` 資料夾內的全部內容上傳到 repo 根目錄，包括隱藏資料夾 `.github/workflows/dashboard.yml`。
-3. 在 repo 的 **Actions** 分頁，第一次可能要按啟用 workflows。
-4. 手動試運行一次：Actions → Generate Kindle dashboard → Run workflow。
-5. 成功後 repo 會多咗一個 `images` branch，入面只有 `landscape.png` 及 `dashboard.png`（喺 repo 主頁左上角 branch 選單切換去 `images` 就睇到）。圖片唔會 commit 入 `main`，而且 `images` branch 每次覆寫成單一 commit，唔會累積舊圖令 repo 越來越大。
-6. Kindle 插件 `main.lua` 的 `SERVER_BASE` 改為 raw 網址（不要加檔名）：
+1. 解壓呢個 zip，將入面全部檔案上傳去你嘅 `kindle-dashboard` repo，覆寫舊版同名檔案。
+   - 注意：`.github` 資料夾喺 Windows 可能係隱藏嘅。如果拖放唔到，
+     就喺 GitHub 用 Add file → Create new file，路徑打 `.github/workflows/dashboard.yml`，
+     再貼上 zip 入面嗰個檔案嘅內容（記得 `.github` 前面有一點）。
+2. 按下面步驟加 GitHub Secret（行事曆私密地址）。
+3. 去 Actions 分頁 → Generate Kindle dashboard → Run workflow，手動運行一次。
+4. 等綠色剔號之後，Kindle 輕按畫面更新，應該見到新版面同行事曆事項。
 
-```lua
-local SERVER_BASE = "https://raw.githubusercontent.com/你的帳戶/kindle-dashboard/images"
-```
+## 加 Google Calendar 私密地址（重要）
 
-插件會自動下載 `SERVER_BASE .. "/landscape.png"`（打橫）或 `"/dashboard.png"`（打直），並支援 HTTPS。
+資訊屏要讀你嘅行事曆，靠嘅係 Google 提供嘅「私密 iCal 地址」。
+呢條地址等於你行事曆嘅鑰匙：**唔好貼俾任何人（包括 Muse）、
+唔好放入任何公開檔案、唔好寫入 server.py 或 config.json**，
+只可以貼入 GitHub Secrets。
 
-## 更新方式
+### 第一步：攞私密地址
 
-- GitHub Actions 每小時第 7 分鐘自動生成新圖，覆寫去 `images` branch（單一 commit，唔累積歷史）。
-- Kindle 每小時自動下載一次；輕按畫面即時下載最新一張已生成的圖。
-- **手動更新的限制**：輕按只是重新下載 GitHub 上現有的圖，不會即時重新生成。如果想即時生成，要在 GitHub 網頁或手機 App 按 Actions → Run workflow，等約 1 分鐘完成後再輕按 Kindle。
-  因此出門前看巴士 ETA，GitHub 版的即時性不及 AC68U／Windows 版（後者輕按即生成最新圖）。
+1. 電腦開 Google Calendar（calendar.google.com），登入你嘅帳戶。
+2. 右上角齒輪 → **設定**（Settings）。
+3. 左邊揀「**我嘅行事曆的設定**」入面你要顯示嗰個行事曆。
+4. 拉落去搵「**整合行事曆**」（Integrate calendar）一節。
+5. 複製「**iCal 格式的私密地址**」（Secret address in iCal format）嗰條連結。
+   - 唔好用「公開地址」，要用「私密地址」。
 
-## 注意事項
+### 第二步：貼入 GitHub Secrets
 
-- GitHub 排程是 best-effort：繁忙時可能延遲，偶爾可能跳過一次；所以排在每小時第 7 分鐘，避開整點。
-- Public repo 連續 60 日沒有活動，GitHub 會自動停用排程 workflow；每小時推送圖片一般會計作 repo 活動，但 GitHub 冇公開講明邊啲活動先算數。如果發現停咗，到 Actions 分頁重新啟用就得。
-- `raw.githubusercontent.com` 有約 5 分鐘快取：手動 Run workflow 之後即刻輕按 Kindle，有機會仲係上一張圖，等幾分鐘再輕按就會攞到新圖。
-- 巴士 ETA 是生成圖片那一刻的資料；Kindle 顯示時可能已過了幾分鐘至一小時。
-- Kindle 仍要先越獄並安裝 KOReader 及插件，這部分不變。
+1. 去你嘅 `kindle-dashboard` repo → **Settings** 分頁。
+2. 左邊 **Secrets and variables → Actions**。
+3. 撳 **New repository secret**。
+4. Name 打：`CALENDAR_ICS_URL`
+5. Secret 貼上啱啱複製嘅私密地址，撳 **Add secret**。
+
+之後 workflow 會自動將地址注入程式，左下角就會顯示今日及即將到來事項（最多 4 項）。
+未設定 Secret 嗰陣，左下會顯示「行事曆未設定」，其他部分照常運作。
+
+## 私隱提醒
+
+- 圖片放喺公開 repo 嘅 `images` branch，行事曆標題會公開顯示，
+  呢點係你已確認接受嘅。唔想公開嘅事項，唔好放入呢個行事曆，
+  或者另開一個專用行事曆俾資訊屏用。
+- 如果懷疑私密地址外洩，去 Google Calendar 同一位置撳「重設」
+  （Reset）換一條新地址，再更新 GitHub Secret，舊地址即刻失效。
+- repo 入面唔好放密碼、權杖或私密地址；Secret 只存在 GitHub 設定入面，
+  唔會出現喺任何檔案。
+
+## 其他說明
+
+- 指數為延遲報價，圖上有標示資料時間，唔好用嚟做即時交易決定。
+- GitHub 排程係 best-effort，可能延遲；輕按 Kindle 只下載現有圖片，
+  唔會即時重新生成。
+- Kindle 操作：輕按更新（60 秒冷卻）、長按左上角退出；
+  朝早 6 點自動開、夜晚 6 點自動關（插件排程，要保持 KOReader 開住）。

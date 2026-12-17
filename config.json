@@ -1,25 +1,4 @@
 {
-  "bus_routes": [
-    {
-      "destination": "尖沙咀東",
-      "direction": "outbound",
-      "route": "796P",
-      "stop_seq": 8
-    },
-    {
-      "destination": "西貢",
-      "direction": "outbound",
-      "route": "792M",
-      "stop_seq": 3
-    },
-    {
-      "destination": "機場",
-      "direction": "outbound",
-      "route": "A28X",
-      "stop_seq": 3
-    }
-  ],
-  "bus_stop_name": "調景嶺站",
   "news_feeds": [
     {
       "count": 2,
@@ -39,5 +18,19 @@
   ],
   "port": 8787,
   "rainfall_district": "西貢",
-  "weather_place": "將軍澳"
+  "weather_place": "將軍澳",
+  "indices": [
+    {
+      "label": "恒生指數",
+      "symbol": "%5EHSI"
+    },
+    {
+      "label": "道瓊斯指數",
+      "symbol": "%5EDJI"
+    },
+    {
+      "label": "納斯達克綜合指數",
+      "symbol": "%5EIXIC"
+    }
+  ]
 }

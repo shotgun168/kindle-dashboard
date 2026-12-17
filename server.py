@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hong Kong e-ink dashboard server for Kindle Paperwhite (portrait/landscape).
 
-Fetches HKO weather, Citybus ETA and RTHK RSS, renders a grayscale PNG,
+Fetches HKO weather, market indices and RTHK RSS, renders a grayscale PNG,
 Serves /dashboard.png (portrait) and /landscape.png for the KOReader plugin.
 """
 import argparse
@@ -25,7 +25,6 @@ CONFIG = json.loads((BASE / "config.json").read_text(encoding="utf-8"))
 HK = timezone(timedelta(hours=8))
 W, H = 1072, 1448
 CACHE = {}
-STOP_CACHE_FILE = BASE / "bus_stop_cache.json"
 UA = {"User-Agent": "KindleHKDashboard/1.0 (personal use)"}
 
 
@@ -63,10 +62,6 @@ def get_weather():
             "https://data.weather.gov.hk/weatherAPI/opendata/weather.php"
             "?dataType=rhrread&lang=tc"
         )
-        flw = fetch_json(
-            "https://data.weather.gov.hk/weatherAPI/opendata/weather.php"
-            "?dataType=flw&lang=tc"
-        )
         warn = fetch_json(
             "https://data.weather.gov.hk/weatherAPI/opendata/weather.php"
             "?dataType=warnsum&lang=tc"
@@ -90,16 +85,17 @@ def get_weather():
                     warnings.append(v["name"])
         icon_list = rhr.get("icon") or []
         icon_code = icon_list[0] if icon_list else None
+        # 簡短講法：淨係講今日晴天定落雨，唔要長文
         icon_labels = {
-            50: "陽光充沛", 51: "間有陽光", 52: "短暫陽光",
-            53: "間有陽光，幾陣驟雨", 54: "短暫陽光，有驟雨",
-            60: "多雲", 61: "密雲", 62: "微雨", 63: "雨",
-            64: "大雨", 65: "雷暴", 70: "天色良好", 71: "天色良好",
-            72: "天色良好", 73: "天色良好", 74: "天色良好",
-            75: "天色良好", 76: "多雲", 77: "天色良好",
-            80: "大風", 81: "乾燥", 82: "潮濕", 83: "霧",
-            84: "薄霧", 85: "煙霞", 90: "熱", 91: "暖",
-            92: "涼", 93: "冷",
+            50: "晴天", 51: "晴天", 52: "晴天",
+            53: "有驟雨", 54: "有驟雨",
+            60: "多雲", 61: "多雲", 62: "有雨", 63: "有雨",
+            64: "大雨", 65: "雷暴", 70: "晴天", 71: "晴天",
+            72: "晴天", 73: "晴天", 74: "晴天",
+            75: "晴天", 76: "多雲", 77: "晴天",
+            80: "大風", 81: "晴天", 82: "潮濕", 83: "有霧",
+            84: "有霧", 85: "煙霞", 90: "炎熱", 91: "晴天",
+            92: "清涼", 93: "寒冷",
         }
         return {
             "icon": icon_code,
@@ -108,8 +104,6 @@ def get_weather():
             "humidity": humidity,
             "rainfall": rainfall,
             "warnings": warnings,
-            "forecast": (flw.get("forecastDesc") or "").strip(),
-            "outlook": (flw.get("outlook") or "").strip(),
         }
 
     try:
@@ -117,84 +111,8 @@ def get_weather():
     except Exception as e:
         return {"icon": None, "condition": "", "temp": None,
                 "humidity": None, "rainfall": None,
-                "warnings": [], "forecast": "天氣資料暫時未能載入，稍後會自動再試",
-                "outlook": ""}
+                "warnings": []}
 
-
-def resolve_stop_id(route_cfg):
-    cache = {}
-    if STOP_CACHE_FILE.exists():
-        try:
-            cache = json.loads(STOP_CACHE_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            cache = {}
-    key = route_cfg["route"]
-    if key in cache:
-        return cache[key]
-
-    route = route_cfg["route"]
-    direction = route_cfg.get("direction", "outbound")
-    data = fetch_json(
-        f"https://rt.data.gov.hk/v2/transport/citybus/route-stop/CTB/{route}/{direction}"
-    ).get("data", [])
-
-    def stop_name(stop_id):
-        info = fetch_json(
-            f"https://rt.data.gov.hk/v2/transport/citybus/stop/{stop_id}"
-        ).get("data", {})
-        return info.get("name_tc", "")
-
-    chosen = None
-    seq = route_cfg.get("stop_seq")
-    for item in data:
-        if seq and item.get("seq") == seq:
-            if CONFIG["bus_stop_name"] in stop_name(item["stop"]):
-                chosen = item["stop"]
-            break
-    if not chosen:
-        for item in data:
-            if CONFIG["bus_stop_name"] in stop_name(item["stop"]):
-                chosen = item["stop"]
-                break
-    if not chosen:
-        raise RuntimeError(f"找不到 {route} 嘅{CONFIG['bus_stop_name']}站")
-    cache[key] = chosen
-    STOP_CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False, indent=2),
-                               encoding="utf-8")
-    return chosen
-
-
-def get_bus():
-    now = datetime.now(HK)
-    results = []
-    for cfg in CONFIG["bus_routes"]:
-        entry = {"route": cfg["route"], "destination": cfg["destination"],
-                 "etas": [], "note": ""}
-        try:
-            stop_id = resolve_stop_id(cfg)
-            data = fetch_json(
-                f"https://rt.data.gov.hk/v2/transport/citybus/eta/CTB/{stop_id}/{cfg['route']}"
-            ).get("data", [])
-            for item in data:
-                if item.get("dir") not in (None, "O"):
-                    continue
-                eta_raw = item.get("eta")
-                if not eta_raw:
-                    continue
-                eta = datetime.fromisoformat(eta_raw)
-                minutes = max(0, round((eta - now).total_seconds() / 60))
-                entry["etas"].append({
-                    "minutes": minutes,
-                    "time": eta.strftime("%H:%M"),
-                    "remark": (item.get("rmk_tc") or "").strip(),
-                })
-            entry["etas"] = entry["etas"][:3]
-            if not entry["etas"]:
-                entry["note"] = "暫無到站預報（可能未到服務時間）"
-        except Exception as e:
-            entry["note"] = "資料暫時未能載入，稍後會自動再試"
-        results.append(entry)
-    return results
 
 
 def get_news():
@@ -217,6 +135,232 @@ def get_news():
         return sections
 
     return cached("news", 600, load)
+
+def get_indices():
+    def load():
+        out=[]
+        for cfg in CONFIG.get("indices",[]):
+            entry={"label":cfg["label"],"price":None,"change":None,"pct":None,"time":""}
+            try:
+                url=f"https://query1.finance.yahoo.com/v8/finance/chart/{cfg['symbol']}?range=5d&interval=1d"
+                req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0"})
+                with urllib.request.urlopen(req,timeout=15) as r:
+                    data=json.loads(r.read().decode("utf-8"))
+                result=data["chart"]["result"][0]
+                meta=result["meta"]
+                closes=[c for c in result["indicators"]["quote"][0]["close"] if c is not None]
+                price=meta.get("regularMarketPrice") or (closes[-1] if closes else None)
+                prev=closes[-2] if len(closes)>=2 else None
+                if price is not None and prev:
+                    entry["price"]=price
+                    entry["change"]=price-prev
+                    entry["pct"]=(price-prev)/prev*100
+                ts=meta.get("regularMarketTime")
+                if ts:
+                    entry["time"]=datetime.fromtimestamp(ts,HK).strftime("%m月%d日 %H:%M")
+            except Exception:
+                pass
+            out.append(entry)
+        return out
+    try:
+        return cached("indices",900,load)
+    except Exception:
+        return [{"label":c["label"],"price":None,"change":None,"pct":None,"time":""} for c in CONFIG.get("indices",[])]
+
+
+# ---- Google Calendar 私密 iCal ----
+# 私密地址只經環境變數 CALENDAR_ICS_URL 注入（GitHub Secret），
+# 絕對唔好將地址寫入呢個檔案或者任何公開檔案。
+
+def _ics_unescape(text):
+    return (text.replace("\\n", "\n").replace("\\N", "\n")
+            .replace("\\,", ",").replace("\\;", ";")
+            .replace("\\\\", "\\").strip())
+
+
+def _ics_parse_dt(value, params):
+    """回傳 (datetime, all_day)。時間統一轉香港時間。"""
+    value = value.strip()
+    if params.get("VALUE") == "DATE" or (len(value) == 8 and value.isdigit()):
+        dt = datetime.strptime(value, "%Y%m%d").replace(tzinfo=HK)
+        return dt, True
+    if value.endswith("Z"):
+        dt = datetime.strptime(value, "%Y%m%dT%H%M%SZ").replace(
+            tzinfo=timezone.utc)
+        return dt.astimezone(HK), False
+    dt = datetime.strptime(value[:15], "%Y%m%dT%H%M%S")
+    tzid = params.get("TZID", "")
+    if tzid and tzid != "Asia/Hong_Kong":
+        try:
+            from zoneinfo import ZoneInfo
+            return dt.replace(tzinfo=ZoneInfo(tzid)).astimezone(HK), False
+        except Exception:
+            pass
+    return dt.replace(tzinfo=HK), False
+
+
+def _ics_expand(start, rrule, window_start, window_end):
+    """展開 RRULE 每日/每週重複；唔支援嘅規則只回傳第一次。"""
+    if not rrule:
+        return [start] if window_start <= start < window_end else []
+    rules = {}
+    for part in rrule.split(";"):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            rules[k.strip().upper()] = v.strip()
+    freq = rules.get("FREQ", "").upper()
+    if freq not in ("DAILY", "WEEKLY"):
+        return [start] if window_start <= start < window_end else []
+    try:
+        interval = max(1, int(rules.get("INTERVAL", "1")))
+    except ValueError:
+        interval = 1
+    count = None
+    if "COUNT" in rules:
+        try:
+            count = int(rules["COUNT"])
+        except ValueError:
+            count = None
+    until = None
+    if "UNTIL" in rules:
+        try:
+            until, _ = _ics_parse_dt(rules["UNTIL"], {})
+            if len(rules["UNTIL"].strip()) == 8:
+                until = until + timedelta(days=1) - timedelta(seconds=1)
+        except Exception:
+            until = None
+    byday = None
+    if freq == "WEEKLY" and "BYDAY" in rules:
+        day_map = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
+        byday = sorted({day_map[d] for d in rules["BYDAY"].split(",")
+                        if d.strip().upper() in day_map})
+        if not byday:
+            byday = None
+    out = []
+    produced = 0
+    step_days = interval if freq == "DAILY" else 7 * interval
+    # 由開始日逐次推進；WEEKLY+BYDAY 就逐週展開指定星期
+    if byday:
+        week_start = start - timedelta(days=start.weekday())
+        while True:
+            done = False
+            for wd in byday:
+                occ = week_start + timedelta(days=wd)
+                if occ < start:
+                    continue
+                if count is not None and produced >= count:
+                    done = True
+                    break
+                if until is not None and occ > until:
+                    done = True
+                    break
+                produced += 1
+                if window_start <= occ < window_end:
+                    out.append(occ)
+                if occ >= window_end:
+                    done = True
+                    break
+            if done or week_start >= window_end:
+                break
+            week_start += timedelta(days=step_days)
+    else:
+        occ = start
+        while True:
+            if count is not None and produced >= count:
+                break
+            if until is not None and occ > until:
+                break
+            if occ >= window_end and occ > start:
+                break
+            produced += 1
+            if window_start <= occ < window_end:
+                out.append(occ)
+            occ = occ + timedelta(days=step_days)
+            if produced > 1000:
+                break
+    return out
+
+
+def parse_ics(text, now=None):
+    """解析 ICS，回傳 [(開始時間, 全日, 標題)]，只包今日起 30 日內。"""
+    now = now or datetime.now(HK)
+    window_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    window_end = window_start + timedelta(days=30)
+    # 摺行：以空白或 tab 開頭嘅行係上一行延續
+    lines = []
+    for raw in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if raw[:1] in (" ", "\t") and lines:
+            lines[-1] += raw[1:]
+        elif raw.strip():
+            lines.append(raw.rstrip())
+    events = []
+    current = None
+    for line in lines:
+        if line == "BEGIN:VEVENT":
+            current = {}
+        elif line == "END:VEVENT" and current is not None:
+            events.append(current)
+            current = None
+        elif current is not None and ":" in line:
+            left, value = line.split(":", 1)
+            parts = left.split(";")
+            name = parts[0].strip().upper()
+            params = {}
+            for part in parts[1:]:
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    params[k.strip().upper()] = v.strip().strip('"')
+            if name == "EXDATE":
+                current.setdefault("EXDATE", []).append((value, params))
+            else:
+                current[name] = (value, params)
+    out = []
+    for ev in events:
+        try:
+            if "DTSTART" not in ev:
+                continue
+            start, all_day = _ics_parse_dt(*ev["DTSTART"])
+            title = _ics_unescape(ev.get("SUMMARY", ("（無標題）", {}))[0]) or "（無標題）"
+            rrule = ev.get("RRULE", (None, {}))[0]
+            excluded = set()
+            for value, params in ev.get("EXDATE", []):
+                for piece in value.split(","):
+                    try:
+                        ex_dt, _ = _ics_parse_dt(piece, params)
+                        excluded.add(ex_dt.date() if all_day else ex_dt)
+                    except Exception:
+                        pass
+            for occ in _ics_expand(start, rrule, window_start, window_end):
+                key = occ.date() if all_day else occ
+                if key in excluded:
+                    continue
+                out.append((occ, all_day, title))
+        except Exception:
+            continue
+    out.sort(key=lambda item: (item[0], not item[1], item[2]))
+    return out
+
+
+def get_calendar_items(now=None):
+    """回傳 (事項文字列表, 錯誤提示)。冇設定/失敗時列表為 None。"""
+    now = now or datetime.now(HK)
+    url = os.environ.get("CALENDAR_ICS_URL", "").strip()
+    if not url:
+        return None, "行事曆未設定"
+    try:
+        text = fetch(url, timeout=20).decode("utf-8", "replace")
+        events = parse_ics(text, now)
+    except Exception:
+        return None, "行事曆未設定"
+    items = []
+    for start, all_day, title in events[:3]:
+        if start.date() == now.date():
+            prefix = "全日" if all_day else start.strftime("%H:%M")
+        else:
+            prefix = start.strftime("%m/%d") + (" 全日" if all_day
+                                               else start.strftime(" %H:%M"))
+        items.append(f"{prefix} {title}")
+    return items, None
 
 
 def font(size, bold=False):
@@ -351,208 +495,91 @@ def draw_weather_icon(d, x, y, size, code):
         _draw_cloud(d, x + size * 0.08, y + size * 0.22, size * 0.84)
 
 
-def render_portrait():
-    now = datetime.now(HK)
-    weather = get_weather()
-    bus = get_bus()
-    news = get_news()
-
-    img = Image.new("L", (W, H), 255)
-    d = ImageDraw.Draw(img)
-    margin = 48
-    inner = W - margin * 2
-
-    # Header
-    d.text((margin, 34), "調景嶺資訊屏", font=font(54, True), fill=0)
-    d.text((margin, 104), now.strftime("%Y年%m月%d日  %H:%M"),
-           font=font(40), fill=0)
-    d.line([(margin, 168), (W - margin, 168)], fill=0, width=4)
-
-    # Weather
-    y = 192
-    d.text((margin, y),
-           f"天氣 · {CONFIG['weather_place']}" +
-           (f" · {weather['condition']}" if weather.get("condition") else ""),
-           font=font(42, True), fill=0)
-    y += 64
-    temp = f"{weather['temp']}°C" if weather["temp"] is not None else "--°C"
-    draw_weather_icon(d, margin, y - 6, 128, weather.get("icon"))
-    d.text((margin + 148, y), temp, font=font(84, True), fill=0)
-    details = []
-    if weather["humidity"] is not None:
-        details.append(f"濕度 {weather['humidity']}%")
-    if weather["rainfall"] is not None:
-        details.append(f"{CONFIG['rainfall_district']}雨量 {weather['rainfall']} 毫米")
-    d.text((margin + 470, y + 18), "\n".join(details), font=font(34), fill=0,
-           spacing=12)
-    y += 108
-    if weather["warnings"]:
-        d.rectangle([margin, y, W - margin, y + 58], fill=0)
-        d.text((margin + 18, y + 8), "警告：" + "、".join(weather["warnings"]),
-               font=font(34, True), fill=255)
-        y += 74
-    y = draw_wrapped(d, margin, y, weather["forecast"], font(32), inner, 42,
-                     max_lines=2)
-    if weather["outlook"] and not weather["warnings"]:
-        y = draw_wrapped(d, margin, y + 4, "展望：" + weather["outlook"],
-                         font(30), inner, 40, max_lines=1)
-
-    y += 14
-    d.line([(margin, y), (W - margin, y)], fill=0, width=3)
-    y += 24
-
-    # Bus
-    d.text((margin, y), f"巴士 · {CONFIG['bus_stop_name']}",
-           font=font(42, True), fill=0)
-    y += 68
-    for entry in bus:
-        d.text((margin, y), entry["route"], font=font(48, True), fill=0)
-        d.text((margin + 190, y + 8), f"往{entry['destination']}",
-               font=font(36), fill=0)
-        y += 60
-        if entry["etas"]:
-            parts = []
-            for eta in entry["etas"]:
-                label = "即將到站" if eta["minutes"] == 0 else f"{eta['minutes']} 分鐘"
-                parts.append(f"{label}（{eta['time']}）")
-            remarks = sorted({e["remark"] for e in entry["etas"] if e["remark"]})
-            text = "　".join(parts)
-            if remarks:
-                text += f"（{remarks[0][:8]}）"
-            d.text((margin + 24, y), text,
-                   font=fit_font(d, text, 36, True, inner - 24), fill=0)
-        else:
-            d.text((margin + 24, y), entry["note"], font=font(32), fill=0)
-        y += 46
-
-    d.line([(margin, y), (W - margin, y)], fill=0, width=3)
-    y += 24
-
-    # News
-    d.text((margin, y), "港台新聞", font=font(42, True), fill=0)
-    y += 64
-    for section in news:
-        d.text((margin, y), section["label"], font=font(34, True), fill=0)
-        y += 44
-        for title in section["titles"][:2]:
-            y = draw_wrapped(d, margin + 24, y, "· " + title, font(29),
-                             inner - 24, 35, max_lines=2)
-            y += 6
-        y += 10
-        if y > H - 150:
-            break
-
-    footer = f"輕按更新 · 長按左上角退出　資料：香港天文台、城巴、香港電台　更新 {now.strftime('%H:%M:%S')}"
-    d.text((margin, H - 58), footer,
-           font=fit_font(d, footer, 24, False, W - 2 * margin, min_size=18), fill=0)
-
-    buf = io.BytesIO()
-    img.save(buf, format="PNG", optimize=True)
-    return buf.getvalue()
-
-
 def render_landscape():
-    now = datetime.now(HK)
-    weather = get_weather()
-    bus = get_bus()
-    news = get_news()
-    width, height = 1448, 1072
-    img = Image.new("L", (width, height), 255)
-    d = ImageDraw.Draw(img)
-    margin = 42
-    left_x = margin
-    left_w = 760
-    right_x = 850
-    right_w = width - right_x - margin
-
-    d.text((left_x, 28), "調景嶺資訊屏", font=font(50, True), fill=0)
-    d.text((left_x + 390, 42), now.strftime("%m月%d日 %H:%M"),
-           font=font(38), fill=0)
-    d.line([(margin, 104), (width - margin, 104)], fill=0, width=4)
-    d.line([(822, 128), (822, height - 70)], fill=0, width=3)
-
-    y = 128
-    d.text((left_x, y),
-           f"天氣 · {CONFIG['weather_place']}" +
-           (f" · {weather['condition']}" if weather.get("condition") else ""),
-           font=font(40, True), fill=0)
-    y += 58
-    temp = f"{weather['temp']}°C" if weather["temp"] is not None else "--°C"
-    draw_weather_icon(d, left_x, y - 6, 124, weather.get("icon"))
-    d.text((left_x + 144, y), temp, font=font(82, True), fill=0)
-    details = []
-    if weather["humidity"] is not None:
-        details.append(f"濕度 {weather['humidity']}%")
-    if weather["rainfall"] is not None:
-        details.append(f"{CONFIG['rainfall_district']}雨量 {weather['rainfall']} 毫米")
-    d.text((left_x + 440, y + 14), "\n".join(details), font=font(33),
-           fill=0, spacing=12)
-    y += 108
+    now=datetime.now(HK)
+    weather=get_weather(); indices=get_indices(); news=get_news()
+    width,height=1448,1072
+    img=Image.new("L",(width,height),255); d=ImageDraw.Draw(img)
+    margin=42; left_x=margin; left_w=640; right_x=730; right_w=width-right_x-margin
+    weekdays=["星期一","星期二","星期三","星期四","星期五","星期六","星期日"]
+    # 左上 日期
+    d.text((left_x,30),now.strftime("%Y年%m月%d日"),font=font(54,True),fill=0)
+    d.text((left_x,100),f"{weekdays[now.weekday()]}　{now.strftime('%H:%M')}",font=font(42,True),fill=0)
+    d.line([(margin,168),(left_x+left_w,168)],fill=0,width=4)
+    d.line([(706,190),(706,990)],fill=0,width=3)
+    # 左中 天氣：簡單大字，淨係講晴天定落雨，唔要預報長文/展望/七天預測
+    # 壓縮上移，俾位加高嘅行事曆卡（卡頂對齊右邊分隔線 y=452）
+    y=188
+    draw_weather_icon(d,left_x+10,y,150,weather.get("icon"))
+    condition=weather.get("condition") or "天氣"
+    d.text((left_x+200,y+6),condition,font=font(72,True),fill=0)
+    temp=f"{weather['temp']}°C" if weather["temp"] is not None else "--°C"
+    d.text((left_x+200,y+92),temp,font=font(84,True),fill=0)
+    y=392
     if weather["warnings"]:
-        d.rectangle([left_x, y, left_x + left_w, y + 54], fill=0)
-        d.text((left_x + 16, y + 7),
-               "警告：" + "、".join(weather["warnings"]),
-               font=font(32, True), fill=255)
-        y += 68
-    y = draw_wrapped(d, left_x, y, weather["forecast"], font(31), left_w,
-                     40, max_lines=2)
-    y += 16
-    d.line([(left_x, y), (left_x + left_w, y)], fill=0, width=3)
-    y += 20
-    d.text((left_x, y), f"巴士 · {CONFIG['bus_stop_name']}",
-           font=font(40, True), fill=0)
-    y += 62
-    for entry in bus:
-        d.text((left_x, y), entry["route"], font=font(48, True), fill=0)
-        d.text((left_x + 190, y + 8), f"往{entry['destination']}",
-               font=font(35), fill=0)
-        y += 60
-        if entry["etas"]:
-            parts = []
-            for eta in entry["etas"]:
-                label = "即將到站" if eta["minutes"] == 0 else f"{eta['minutes']} 分鐘"
-                parts.append(f"{label}（{eta['time']}）")
-            remarks = sorted({e["remark"] for e in entry["etas"] if e["remark"]})
-            text = "　".join(parts)
-            if remarks:
-                text += f"（{remarks[0][:8]}）"
-            d.text((left_x + 24, y), text,
-                   font=fit_font(d, text, 35, True, left_w - 24), fill=0)
+        warn_text="警告："+"、".join(weather["warnings"])
+        d.rectangle([left_x,y,left_x+left_w,y+48],fill=0)
+        d.text((left_x+18,y+7),warn_text,font=fit_font(d,warn_text,32,True,left_w-36),fill=255)
+    else:
+        sub=[CONFIG['weather_place']]
+        if weather["humidity"] is not None: sub.append(f"濕度 {weather['humidity']}%")
+        d.text((left_x+14,y+2),"　·　".join(sub),font=font(34),fill=0)
+    # 左下 Google 行事曆：簡潔圓角卡片（完整標題；私密地址經 Secret 注入）
+    # 卡頂 y=452 同右邊指數/新聞分隔線同一水平，卡高 560
+    card=[left_x,452,left_x+left_w,1012]
+    d.rounded_rectangle(card,radius=28,outline=0,width=3)
+    pad=36
+    # 大日期＋月份星期
+    d.text((left_x+pad,482),str(now.day),font=font(120,True),fill=0)
+    day_w=d.textlength(str(now.day),font=font(120,True))
+    d.text((left_x+pad+day_w+28,512),f"{now.month}月",font=font(50,True),fill=0)
+    d.text((left_x+pad+day_w+28,578),weekdays[now.weekday()],font=font(40),fill=0)
+    d.text((left_x+left_w-pad-128,496),"行事曆",font=font(34,True),fill=0)
+    d.line([(left_x+pad,652),(left_x+left_w-pad,652)],fill=0,width=2)
+    cal_items, cal_error = get_calendar_items(now)
+    y=692
+    if cal_items is None:
+        d.text((left_x+pad,y),cal_error,font=font(44,True),fill=0)
+    elif not cal_items:
+        d.text((left_x+pad,y),"今日冇事項",font=font(44,True),fill=0)
+    else:
+        for item in cal_items[:3]:
+            draw_wrapped(d,left_x+pad,y,item,font(42),left_w-pad*2,50,max_lines=1)
+            y+=84
+    # 右上 指數
+    y=24
+    d.text((right_x,y),"股票指數",font=font(44,True),fill=0)
+    d.text((right_x+430,y+12),"延遲報價",font=font(28),fill=0); y+=58
+    for e in indices:
+        d.text((right_x,y),e["label"],font=font(34,True),fill=0); y+=42
+        if e["price"] is None:
+            d.text((right_x+20,y),"指數資料暫時未能載入",font=font(32),fill=0)
         else:
-            d.text((left_x + 24, y), entry["note"], font=font(31), fill=0)
-        y += 58
-    if weather["outlook"]:
-        y += 8
-        draw_wrapped(d, left_x, y, "展望：" + weather["outlook"], font(29),
-                     left_w, 38, max_lines=2)
-
-    y = 128
-    d.text((right_x, y), "港台新聞", font=font(40, True), fill=0)
-    y += 62
-    for index, section in enumerate(news):
-        d.text((right_x, y), section["label"], font=font(34, True), fill=0)
-        y += 46
-        count = 2 if index == 2 else 3
-        for title in section["titles"][:count]:
-            y = draw_wrapped(d, right_x + 20, y, "· " + title, font(29),
-                             right_w - 20, 36, max_lines=2)
-            y += 8
-        y += 12
-        if y > height - 120:
-            break
-
-    footer = f"輕按更新 · 長按左上角退出　資料：香港天文台、城巴、香港電台　更新 {now.strftime('%H:%M:%S')}"
-    d.text((margin, height - 52), footer,
-           font=fit_font(d, footer, 24, False, width - 2 * margin, min_size=18), fill=0)
-    buf = io.BytesIO()
-    img.save(buf, format="PNG", optimize=True)
-    return buf.getvalue()
+            arrow="▲" if e["change"]>=0 else "▼"
+            sign="+" if e["change"]>=0 else ""
+            text=f"{e['price']:,.2f}　{arrow} {sign}{e['change']:,.2f} ({sign}{e['pct']:.2f}%)"
+            d.text((right_x+20,y),text,font=fit_font(d,text,38,True,right_w-20),fill=0)
+            if e["time"]:
+                d.text((right_x+20,y+46),f"資料時間 {e['time']}（香港時間）",font=font(24),fill=0)
+        y+=74
+    # 右下 新聞，預留底部右下電量位
+    y=470
+    d.line([(right_x,y-18),(right_x+right_w,y-18)],fill=0,width=3)
+    d.text((right_x,y),"重要新聞 · 港台",font=font(40,True),fill=0); y+=60
+    for section in news:
+        if y>935: break
+        d.text((right_x,y),section["label"],font=font(32,True),fill=0); y+=42
+        for title in section["titles"][:2]:
+            if y>935: break
+            y=draw_wrapped(d,right_x+20,y,"· "+title,font(28),right_w-20,34,max_lines=2); y+=6
+        y+=8
+    footer=f"輕按更新 · 長按左上角退出　更新 {now.strftime('%H:%M:%S')}"
+    d.text((margin,height-52),footer,font=font(24),fill=0)
+    buf=io.BytesIO(); img.save(buf,format="PNG",optimize=True); return buf.getvalue()
 
 
-def render(orientation="portrait"):
-    if orientation == "landscape":
-        return render_landscape()
-    return render_portrait()
+def render(orientation="landscape"):
+    return render_landscape()
 
 
 class Handler(BaseHTTPRequestHandler):
