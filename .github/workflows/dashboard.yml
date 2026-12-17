@@ -48,6 +48,4 @@ jobs:
            git add landscape.png dashboard.png
           git commit -m "Update Kindle dashboard images"
           git push --force origin HEAD:images
-          git add landscape.png dashboard.png
-          git commit -m "Update Kindle dashboard images"
-          git push --force origin HEAD:images
+        
