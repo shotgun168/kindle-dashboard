@@ -3,7 +3,7 @@ name: Generate Kindle dashboard
 on:
   schedule:
     # 每小時第 7 分鐘運行（避開整點繁忙時段）；GitHub 排程可能延遲
-    - cron: "7 * * * *"
+    - cron: "7,37 * * * *"
   workflow_dispatch: {}
 
 permissions:
@@ -27,6 +27,9 @@ jobs:
           sudo apt-get install -y fonts-noto-cjk
           pip install -r requirements.txt
       - name: Generate images
+        env:
+          # Google Calendar 私密 iCal 地址只放 GitHub Secret，唔好寫入任何檔案
+          CALENDAR_ICS_URL: ${{ secrets.CALENDAR_ICS_URL }}
         run: |
           mkdir -p docs
           python server.py --once docs/landscape.png --landscape
@@ -42,6 +45,9 @@ jobs:
           git checkout --orphan images-publish
           git rm -rf . >/dev/null 2>&1 || true
           cp /tmp/dashboard-images/landscape.png /tmp/dashboard-images/dashboard.png .
+           git add landscape.png dashboard.png
+          git commit -m "Update Kindle dashboard images"
+          git push --force origin HEAD:images
           git add landscape.png dashboard.png
           git commit -m "Update Kindle dashboard images"
           git push --force origin HEAD:images
