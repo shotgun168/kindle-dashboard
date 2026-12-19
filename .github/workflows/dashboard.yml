@@ -34,6 +34,7 @@ jobs:
           mkdir -p docs
           python server.py --once docs/landscape.png --landscape
           python server.py --once docs/dashboard.png
+          python -c "from PIL import Image; Image.open('docs/landscape.png').rotate(-90, expand=True).save('docs/landscape-rotated.png')"
       - name: Publish images to images branch
         # 每小時圖片只放喺 images branch，而且每次覆寫成單一 commit，
         # 唔會令 main 累積幾千張舊圖、repo 越來越大。
@@ -41,11 +42,10 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           mkdir -p /tmp/dashboard-images
-          cp docs/landscape.png docs/dashboard.png /tmp/dashboard-images/
+          cp docs/landscape.png docs/dashboard.png docs/landscape-rotated.png /tmp/dashboard-images/
           git checkout --orphan images-publish
           git rm -rf . >/dev/null 2>&1 || true
-          cp /tmp/dashboard-images/landscape.png /tmp/dashboard-images/dashboard.png .
-           git add landscape.png dashboard.png
+          cp /tmp/dashboard-images/landscape.png /tmp/dashboard-images/dashboard.png /tmp/dashboard-images/landscape-rotated.png .
+          git add landscape.png dashboard.png landscape-rotated.png
           git commit -m "Update Kindle dashboard images"
           git push --force origin HEAD:images
-        
