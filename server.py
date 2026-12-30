@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hong Kong e-ink dashboard server for Kindle Paperwhite (portrait/landscape).
 
-Fetches HKO weather, market indices and RTHK RSS, renders a grayscale PNG,
+Fetches HKO weather and Google Calendar, renders a grayscale PNG,
 Serves /dashboard.png (portrait) and /landscape.png for the KOReader plugin.
 """
 import argparse
@@ -166,6 +166,33 @@ def get_indices():
         return cached("indices",900,load)
     except Exception:
         return [{"label":c["label"],"price":None,"change":None,"pct":None,"time":""} for c in CONFIG.get("indices",[])]
+
+
+def get_forecast():
+    """香港天文台九天天氣預報，只取未來七日。"""
+    def load():
+        data = fetch_json(
+            "https://data.weather.gov.hk/weatherAPI/opendata/weather.php"
+            "?dataType=fnd&lang=tc"
+        )
+        out = []
+        for item in data.get("weatherForecast", [])[:7]:
+            try:
+                day = datetime.strptime(item["forecastDate"], "%Y%m%d")
+            except Exception:
+                continue
+            out.append({
+                "date": day,
+                "week": item.get("week", ""),
+                "icon": item.get("ForecastIcon"),
+                "max": (item.get("forecastMaxtemp") or {}).get("value"),
+                "min": (item.get("forecastMintemp") or {}).get("value"),
+            })
+        return out
+    try:
+        return cached("forecast", 3600, load)
+    except Exception:
+        return []
 
 
 # ---- Google Calendar 私密 iCal ----
@@ -353,13 +380,15 @@ def get_calendar_items(now=None):
     except Exception:
         return None, "行事曆未設定"
     items = []
-    for start, all_day, title in events[:3]:
+    for start, all_day, title in events[:5]:
         if start.date() == now.date():
-            prefix = "全日" if all_day else start.strftime("%H:%M")
+            prefix = "今日 全日" if all_day else "今日 " + start.strftime("%H:%M")
+        elif start.date() == now.date() + timedelta(days=1):
+            prefix = "明日 全日" if all_day else "明日 " + start.strftime("%H:%M")
         else:
-            prefix = start.strftime("%m/%d") + (" 全日" if all_day
+            prefix = start.strftime("%m月%d日") + (" 全日" if all_day
                                                else start.strftime(" %H:%M"))
-        items.append(f"{prefix} {title}")
+        items.append((prefix, title))
     return items, None
 
 
@@ -419,164 +448,180 @@ def draw_wrapped(draw, x, y, text, fnt, max_width, line_height, max_lines=None):
 
 
 
-def _draw_sun(d, cx, cy, r):
+def _draw_sun(d, cx, cy, r, fill=0):
     import math
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=0, width=6)
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=fill, width=max(3, int(r / 5)))
     for i in range(8):
         a = math.pi * i / 4
-        x1, y1 = cx + math.cos(a) * (r + 8), cy + math.sin(a) * (r + 8)
-        x2, y2 = cx + math.cos(a) * (r + 24), cy + math.sin(a) * (r + 24)
-        d.line([(x1, y1), (x2, y2)], fill=0, width=6)
+        x1, y1 = cx + math.cos(a) * (r + max(3, r * 0.35)), cy + math.sin(a) * (r + max(3, r * 0.35))
+        x2, y2 = cx + math.cos(a) * (r + max(7, r * 0.8)), cy + math.sin(a) * (r + max(7, r * 0.8))
+        d.line([(x1, y1), (x2, y2)], fill=fill, width=max(3, int(r / 5)))
 
 
-def _draw_cloud(d, x, y, w):
+def _draw_cloud(d, x, y, w, fill=0):
     h = w * 0.52
-    d.arc([x, y + h * 0.25, x + w * 0.55, y + h * 1.15], 90, 270, fill=0, width=6)
-    d.arc([x + w * 0.22, y, x + w * 0.78, y + h], 180, 360, fill=0, width=6)
-    d.arc([x + w * 0.52, y + h * 0.2, x + w, y + h * 1.1], 270, 90, fill=0, width=6)
+    d.arc([x, y + h * 0.25, x + w * 0.55, y + h * 1.15], 90, 270, fill=fill, width=max(3, int(w / 18)))
+    d.arc([x + w * 0.22, y, x + w * 0.78, y + h], 180, 360, fill=fill, width=max(3, int(w / 18)))
+    d.arc([x + w * 0.52, y + h * 0.2, x + w, y + h * 1.1], 270, 90, fill=fill, width=max(3, int(w / 18)))
     d.line([(x + w * 0.16, y + h * 0.92), (x + w * 0.88, y + h * 0.92)],
-           fill=0, width=6)
+           fill=fill, width=max(3, int(w / 18)))
 
 
-def _draw_rain(d, x, y, count):
+def _draw_rain(d, x, y, count, fill=0):
     for i in range(count):
-        rx = x + i * 30
-        d.line([(rx, y), (rx - 10, y + 30)], fill=0, width=6)
+        rx = x + i * 14
+        d.line([(rx, y), (rx - 7, y + 22)], fill=fill, width=4)
 
 
-def draw_weather_icon(d, x, y, size, code):
+def draw_weather_icon(d, x, y, size, code, fill=0):
     """Draw a simple e-ink friendly weather icon for an HKO icon code."""
     code = code or 60
     if code == 50:
-        _draw_sun(d, x + size / 2, y + size / 2, size * 0.26)
+        _draw_sun(d, x + size / 2, y + size / 2, size * 0.26, fill)
     elif code in (51, 52):
-        _draw_sun(d, x + size * 0.34, y + size * 0.34, size * 0.17)
-        _draw_cloud(d, x + size * 0.18, y + size * 0.42, size * 0.78)
+        _draw_sun(d, x + size * 0.34, y + size * 0.34, size * 0.17, fill)
+        _draw_cloud(d, x + size * 0.18, y + size * 0.42, size * 0.78, fill)
     elif code in (53, 54):
-        _draw_sun(d, x + size * 0.32, y + size * 0.3, size * 0.15)
-        _draw_cloud(d, x + size * 0.16, y + size * 0.36, size * 0.8)
-        _draw_rain(d, x + size * 0.34, y + size * 0.82, 3)
+        _draw_sun(d, x + size * 0.32, y + size * 0.3, size * 0.15, fill)
+        _draw_cloud(d, x + size * 0.16, y + size * 0.36, size * 0.8, fill)
+        _draw_rain(d, x + size * 0.34, y + size * 0.82, 3, fill)
     elif code == 61:
-        _draw_cloud(d, x + size * 0.05, y + size * 0.12, size * 0.72)
-        _draw_cloud(d, x + size * 0.24, y + size * 0.42, size * 0.74)
+        _draw_cloud(d, x + size * 0.05, y + size * 0.12, size * 0.72, fill)
+        _draw_cloud(d, x + size * 0.24, y + size * 0.42, size * 0.74, fill)
     elif code in (62, 63, 64):
-        _draw_cloud(d, x + size * 0.08, y + size * 0.1, size * 0.84)
+        _draw_cloud(d, x + size * 0.08, y + size * 0.1, size * 0.84, fill)
         _draw_rain(d, x + size * 0.28, y + size * 0.68,
-                   {62: 2, 63: 3, 64: 4}[code])
+                   {62: 2, 63: 3, 64: 4}[code], fill)
     elif code == 65:
-        _draw_cloud(d, x + size * 0.08, y + size * 0.08, size * 0.84)
+        _draw_cloud(d, x + size * 0.08, y + size * 0.08, size * 0.84, fill)
         bx, by = x + size * 0.52, y + size * 0.62
         d.polygon([(bx, by), (bx - 22, by + 42), (bx + 2, by + 42),
                    (bx - 14, by + 78), (bx + 28, by + 30), (bx + 4, by + 30)],
-                  fill=0)
+                  fill=fill)
     elif code in (83, 84, 85):
-        _draw_cloud(d, x + size * 0.1, y + size * 0.05, size * 0.8)
+        _draw_cloud(d, x + size * 0.1, y + size * 0.05, size * 0.8, fill)
         for i in range(3):
             ly = y + size * (0.66 + i * 0.13)
             d.line([(x + size * 0.18, ly), (x + size * 0.86, ly)],
-                   fill=0, width=6)
+                   fill=fill, width=5)
     elif code == 80:
         for i, ly in enumerate((0.3, 0.5, 0.7)):
             yy = y + size * ly
             d.line([(x + size * 0.12, yy), (x + size * (0.72 - i * 0.1), yy)],
-                   fill=0, width=6)
+                   fill=fill, width=5)
             d.arc([x + size * (0.58 - i * 0.1), yy - 18,
-                   x + size * (0.86 - i * 0.1), yy + 18], 270, 90, fill=0, width=6)
+                   x + size * (0.86 - i * 0.1), yy + 18], 270, 90, fill=fill, width=5)
     elif 70 <= code <= 77:
         # Fine weather / night: crescent moon with a star
         d.arc([x + size * 0.2, y + size * 0.14, x + size * 0.78, y + size * 0.86],
-              100, 260, fill=0, width=7)
+              100, 260, fill=fill, width=6)
         d.arc([x + size * 0.38, y + size * 0.2, x + size * 0.86, y + size * 0.8],
-              100, 260, fill=0, width=7)
+              100, 260, fill=fill, width=6)
         sx, sy = x + size * 0.78, y + size * 0.24
-        d.line([(sx - 14, sy), (sx + 14, sy)], fill=0, width=5)
-        d.line([(sx, sy - 14), (sx, sy + 14)], fill=0, width=5)
+        d.line([(sx - 14, sy), (sx + 14, sy)], fill=fill, width=4)
+        d.line([(sx, sy - 14), (sx, sy + 14)], fill=fill, width=4)
     else:
-        _draw_cloud(d, x + size * 0.08, y + size * 0.22, size * 0.84)
+        _draw_cloud(d, x + size * 0.08, y + size * 0.22, size * 0.84, fill)
 
 
 def render_landscape():
-    now=datetime.now(HK)
-    weather=get_weather(); indices=get_indices(); news=get_news()
-    width,height=1448,1072
-    img=Image.new("L",(width,height),255); d=ImageDraw.Draw(img)
-    margin=42; left_x=margin; left_w=640; right_x=730; right_w=width-right_x-margin
-    weekdays=["星期一","星期二","星期三","星期四","星期五","星期六","星期日"]
-    # 左上 日期
-    d.text((left_x,30),now.strftime("%Y年%m月%d日"),font=font(54,True),fill=0)
-    d.text((left_x,100),f"{weekdays[now.weekday()]}　{now.strftime('%H:%M')}",font=font(42,True),fill=0)
-    d.line([(margin,168),(left_x+left_w,168)],fill=0,width=4)
-    d.line([(706,190),(706,990)],fill=0,width=3)
-    # 左中 天氣：簡單大字，淨係講晴天定落雨，唔要預報長文/展望/七天預測
-    # 壓縮上移，俾位加高嘅行事曆卡（卡頂對齊右邊分隔線 y=452）
-    y=188
-    draw_weather_icon(d,left_x+10,y,150,weather.get("icon"))
-    condition=weather.get("condition") or "天氣"
-    d.text((left_x+200,y+6),condition,font=font(72,True),fill=0)
-    temp=f"{weather['temp']}°C" if weather["temp"] is not None else "--°C"
-    d.text((left_x+200,y+92),temp,font=font(84,True),fill=0)
-    y=392
-    if weather["warnings"]:
-        warn_text="警告："+"、".join(weather["warnings"])
-        d.rectangle([left_x,y,left_x+left_w,y+48],fill=0)
-        d.text((left_x+18,y+7),warn_text,font=fit_font(d,warn_text,32,True,left_w-36),fill=255)
-    else:
-        sub=[CONFIG['weather_place']]
-        if weather["humidity"] is not None: sub.append(f"濕度 {weather['humidity']}%")
-        d.text((left_x+14,y+2),"　·　".join(sub),font=font(34),fill=0)
-    # 左下 Google 行事曆：簡潔圓角卡片（完整標題；私密地址經 Secret 注入）
-    # 卡頂 y=452 同右邊指數/新聞分隔線同一水平，卡高 560
-    card=[left_x,452,left_x+left_w,1012]
-    d.rounded_rectangle(card,radius=28,outline=0,width=3)
-    pad=36
-    # 大日期＋月份星期
-    d.text((left_x+pad,482),str(now.day),font=font(120,True),fill=0)
-    day_w=d.textlength(str(now.day),font=font(120,True))
-    d.text((left_x+pad+day_w+28,512),f"{now.month}月",font=font(50,True),fill=0)
-    d.text((left_x+pad+day_w+28,578),weekdays[now.weekday()],font=font(40),fill=0)
-    d.text((left_x+left_w-pad-128,496),"行事曆",font=font(34,True),fill=0)
-    d.line([(left_x+pad,652),(left_x+left_w-pad,652)],fill=0,width=2)
-    cal_items, cal_error = get_calendar_items(now)
-    y=692
-    if cal_items is None:
-        d.text((left_x+pad,y),cal_error,font=font(44,True),fill=0)
-    elif not cal_items:
-        d.text((left_x+pad,y),"今日冇事項",font=font(44,True),fill=0)
-    else:
-        for item in cal_items[:3]:
-            draw_wrapped(d,left_x+pad,y,item,font(42),left_w-pad*2,50,max_lines=1)
-            y+=84
-    # 右上 指數
-    y=24
-    d.text((right_x,y),"股票指數",font=font(44,True),fill=0)
-    d.text((right_x+430,y+12),"延遲報價",font=font(28),fill=0); y+=58
-    for e in indices:
-        d.text((right_x,y),e["label"],font=font(34,True),fill=0); y+=42
-        if e["price"] is None:
-            d.text((right_x+20,y),"指數資料暫時未能載入",font=font(32),fill=0)
-        else:
-            arrow="▲" if e["change"]>=0 else "▼"
-            sign="+" if e["change"]>=0 else ""
-            text=f"{e['price']:,.2f}　{arrow} {sign}{e['change']:,.2f} ({sign}{e['pct']:.2f}%)"
-            d.text((right_x+20,y),text,font=fit_font(d,text,38,True,right_w-20),fill=0)
-            if e["time"]:
-                d.text((right_x+20,y+46),f"資料時間 {e['time']}（香港時間）",font=font(24),fill=0)
-        y+=74
-    # 右下 新聞，預留底部右下電量位
-    y=470
-    d.line([(right_x,y-18),(right_x+right_w,y-18)],fill=0,width=3)
-    d.text((right_x,y),"重要新聞 · 港台",font=font(40,True),fill=0); y+=60
-    for section in news:
-        if y>935: break
-        d.text((right_x,y),section["label"],font=font(32,True),fill=0); y+=42
-        for title in section["titles"][:2]:
-            if y>935: break
-            y=draw_wrapped(d,right_x+20,y,"· "+title,font(28),right_w-20,34,max_lines=2); y+=6
-        y+=8
-    footer=f"輕按更新 · 長按左上角退出　更新 {now.strftime('%H:%M:%S')}"
-    d.text((margin,height-52),footer,font=font(24),fill=0)
-    buf=io.BytesIO(); img.save(buf,format="PNG",optimize=True); return buf.getvalue()
+    now = datetime.now(HK)
+    weather = get_weather()
+    forecast = get_forecast()
+    width, height = 1448, 1072
+    img = Image.new("L", (width, height), 245)
+    d = ImageDraw.Draw(img)
+    weekdays = ["星期一", "星期二", "星期三", "星期四",
+                "星期五", "星期六", "星期日"]
 
+    def card(box, fill=255):
+        d.rounded_rectangle(box, radius=24, fill=fill, outline=30, width=3)
+
+    def centered(x, y, text, size, bold=False, fill=20):
+        d.text((x, y), text, font=font(size, bold), fill=fill, anchor="ma")
+
+    # 左上約三分一：日期同今日天氣。唔顯示時鐘，避免誤會係實時。
+    card([24, 24, 824, 356], fill=35)
+    d.text((54, 48), f"{now.month}月{now.day}日 · {weekdays[now.weekday()]}",
+           font=font(58, True), fill=245)
+    draw_weather_icon(d, 54, 150, 132, weather.get("icon"), fill=245)
+    condition = weather.get("condition") or "天氣"
+    temp = f"{weather['temp']}°C" if weather["temp"] is not None else "--°C"
+    d.text((220, 158), f"{condition}  {temp}", font=font(64, True), fill=245)
+    details = [CONFIG["weather_place"]]
+    if weather["humidity"] is not None:
+        details.append(f"濕度 {weather['humidity']}%")
+    if weather["warnings"]:
+        details = ["警告：" + "、".join(weather["warnings"])]
+    d.text((54, 292), " · ".join(details),
+           font=fit_font(d, " · ".join(details), 32, False, 730, min_size=24),
+           fill=220)
+
+    # 左下約三分二：Google Calendar，最多五項完整標題。
+    card([24, 376, 824, 1048])
+    d.text((54, 400), "Google Calendar", font=font(42, True), fill=20)
+    d.text((794, 406), "未來事項", font=font(28), fill=80, anchor="ra")
+    cal_items, cal_error = get_calendar_items(now)
+    if cal_items is None:
+        d.text((54, 500), cal_error, font=font(44, True), fill=20)
+    elif not cal_items:
+        d.text((54, 500), "未來冇事項", font=font(44, True), fill=20)
+    else:
+        y = 478
+        for prefix, title in cal_items[:5]:
+            d.ellipse([58, y + 14, 76, y + 32], fill=35)
+            d.text((96, y + 2), prefix, font=font(28, True), fill=70)
+            title_font = fit_font(d, title, 38, True, 440, min_size=28)
+            d.text((330, y - 4), title, font=title_font, fill=20)
+            y += 104
+            if y < 1000:
+                d.line([(54, y - 22), (794, y - 22)], fill=190, width=2)
+
+    # 右上：本月月曆，今日反白。
+    card([844, 24, 1424, 610])
+    centered(1134, 48, f"{now.year}年{now.month}月", 42, True)
+    for i, label in enumerate(["日", "一", "二", "三", "四", "五", "六"]):
+        centered(892 + i * 80, 118, label, 28, True, fill=70)
+    first = now.replace(day=1)
+    start_col = (first.weekday() + 1) % 7  # 星期日做第一格
+    if now.month == 12:
+        next_month = now.replace(year=now.year + 1, month=1, day=1)
+    else:
+        next_month = now.replace(month=now.month + 1, day=1)
+    days_in_month = (next_month - first).days
+    for day in range(1, days_in_month + 1):
+        idx = start_col + day - 1
+        row, col = divmod(idx, 7)
+        x, y = 892 + col * 80, 178 + row * 82
+        if day == now.day:
+            d.ellipse([x - 30, y - 4, x + 30, y + 56], fill=35)
+            centered(x, y, str(day), 34, True, fill=245)
+        else:
+            centered(x, y, str(day), 34)
+
+    # 右下：香港天文台未來七天天氣，圖示加最高／最低溫度。
+    card([844, 630, 1424, 1048])
+    d.text((874, 654), "七天天氣預測", font=font(36, True), fill=20)
+    d.text((1394, 660), CONFIG["weather_place"], font=font(26),
+           fill=80, anchor="ra")
+    if not forecast:
+        centered(1134, 800, "天氣預測暫時未能載入", 32, True)
+    else:
+        short_weekdays = ["一", "二", "三", "四", "五", "六", "日"]
+        for i, item in enumerate(forecast[:7]):
+            x = 890 + i * 79
+            if i:
+                d.line([(x - 40, 724), (x - 40, 1018)], fill=215, width=2)
+            centered(x, 724, short_weekdays[item["date"].weekday()], 30, True)
+            draw_weather_icon(d, x - 26, 790, 52, item.get("icon"))
+            hi = f"{item['max']}°" if item["max"] is not None else "--°"
+            lo = f"{item['min']}°" if item["min"] is not None else "--°"
+            centered(x, 910, hi, 34, True)
+            centered(x, 960, lo, 30, fill=90)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
 
 def render(orientation="landscape"):
     return render_landscape()
