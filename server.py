@@ -589,10 +589,15 @@ def render_landscape():
     else:
         next_month = now.replace(month=now.month + 1, day=1)
     days_in_month = (next_month - first).days
+    # 有啲月份會排到六行（例如 2027 年 1 月），要壓縮行距，
+    # 否則最後一日會跌出月曆卡外面。
+    rows = (start_col + days_in_month + 6) // 7
+    row_step = 68 if rows > 5 else 82
+    first_row_y = 168 if rows > 5 else 178
     for day in range(1, days_in_month + 1):
         idx = start_col + day - 1
         row, col = divmod(idx, 7)
-        x, y = 892 + col * 80, 178 + row * 82
+        x, y = 892 + col * 80, first_row_y + row * row_step
         if day == now.day:
             d.ellipse([x - 30, y - 4, x + 30, y + 56], fill=35)
             centered(x, y, str(day), 34, True, fill=245)
